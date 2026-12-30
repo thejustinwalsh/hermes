@@ -89,6 +89,8 @@ void FlowTypesDumper::printTypeDescription(
     case TypeKind::UInt32:
     case TypeKind::Symbol:
     case TypeKind::BigInt:
+    case TypeKind::Float32Array:
+    case TypeKind::Float64Array:
     case TypeKind::Any:
     case TypeKind::Empty:
     case TypeKind::Mixed:

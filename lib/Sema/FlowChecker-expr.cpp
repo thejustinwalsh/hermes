@@ -985,6 +985,38 @@ class FlowChecker::ExprVisitor {
     return true;
   }
 
+  /// A numeric index on a native float array may read undefined.
+  Type *visitMemberFloatArray(
+      ESTree::MemberExpressionNode *node,
+      ESTree::Node *parent,
+      bool isWrite) {
+    auto access = classifyMemberAccess(node, parent, isWrite);
+    if (node->_computed) {
+      if (!checkNumberIndex(node->_property))
+        outer_.sm_.error(
+            node->_property->getSourceRange(),
+            "ft: float array index must be a number");
+      if (!access.read)
+        return outer_.flowContext_.getNumber();
+      return outer_.flowContext_.createType(
+          outer_.flowContext_.maybeCreateUnion(
+              {outer_.flowContext_.getNumber(),
+               outer_.flowContext_.getVoid()}));
+    }
+    auto *id = llvh::cast<ESTree::IdentifierNode>(node->_property);
+    if (id->_name != outer_.kw_.identLength) {
+      outer_.sm_.error(
+          node->_property->getSourceRange(),
+          "ft: unknown float array property");
+      return outer_.flowContext_.getAny();
+    }
+    if (access.write && !isDeleteOperand(node, parent))
+      outer_.sm_.error(
+          node->_property->getSourceRange(),
+          "ft: float array length is readonly");
+    return outer_.flowContext_.getNumber();
+  }
+
   /// Indexed access, .length, or builtin method access on a string.
   Type *visitMemberString(ESTree::MemberExpressionNode *node) {
     if (node->_computed) {
@@ -1279,6 +1311,8 @@ class FlowChecker::ExprVisitor {
         !node->_computed) {
       // Integer and number literal types support all the operations of Number.
       resType = visitMemberNumber(node);
+    } else if (getFloatArrayKinds(objType->info, /*requireAll*/ true)) {
+      resType = visitMemberFloatArray(node, parent, isWrite);
     } else if (auto *unionType = llvh::dyn_cast<UnionType>(objType->info)) {
       resType = visitMemberUnion(node, parent, unionType, isWrite);
     } else if (!llvh::isa<AnyType>(objType->info)) {

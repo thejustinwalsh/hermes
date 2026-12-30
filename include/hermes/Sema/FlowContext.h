@@ -11,7 +11,9 @@
 #include "hermes/AST/NativeContext.h"
 #include "hermes/Sema/SemContext.h"
 
+#include "hermes/FrontEndDefs/FloatArrayKinds.h"
 #include "llvh/ADT/DenseSet.h"
+
 #include "llvh/ADT/MapVector.h"
 #include "llvh/ADT/SetVector.h"
 
@@ -36,6 +38,8 @@ namespace flow {
   _HERMES_SEMA_FLOW_DEFKIND(UInt32)               \
   _HERMES_SEMA_FLOW_DEFKIND(Symbol)               \
   _HERMES_SEMA_FLOW_DEFKIND(BigInt)               \
+  _HERMES_SEMA_FLOW_DEFKIND(Float32Array)         \
+  _HERMES_SEMA_FLOW_DEFKIND(Float64Array)         \
   _HERMES_SEMA_FLOW_DEFKIND(Any)                  \
   _HERMES_SEMA_FLOW_DEFKIND(Empty)                \
   _HERMES_SEMA_FLOW_DEFKIND(Mixed)
@@ -104,6 +108,9 @@ static_assert(
 /// \return \p kind widened to the primary kind it represents, if it is a
 /// literal kind. Otherwise \p kind unchanged.
 TypeKind widenLiteralKind(TypeKind kind);
+
+/// Return the exact FloatArrayKinds flag for an array brand, or zero.
+unsigned getFloatArrayKind(TypeKind kind);
 
 /// \return whether \p kind is an integer type, `i32` or `u32`. These are
 /// subtypes of `number`.
@@ -232,6 +239,10 @@ class TypeInfo {
   }
 };
 
+/// Return the FloatArrayKinds flags present in a type or its union arms.
+/// If \p requireAll is true, return zero when any arm has another type.
+unsigned getFloatArrayKinds(const TypeInfo *type, bool requireAll);
+
 /// An instance of a creation of a Type.
 /// Associates the backing storage TypeInfo with the AST node that created it.
 class Type {
@@ -305,6 +316,8 @@ using Int32Type = SingleType<TypeKind::Int32, PrimaryType>;
 using UInt32Type = SingleType<TypeKind::UInt32, PrimaryType>;
 using SymbolType = SingleType<TypeKind::Symbol, PrimaryType>;
 using BigIntType = SingleType<TypeKind::BigInt, PrimaryType>;
+using Float32ArrayType = SingleType<TypeKind::Float32Array, SingletonType>;
+using Float64ArrayType = SingleType<TypeKind::Float64Array, SingletonType>;
 
 using InferencePlaceholderType =
     SingleType<TypeKind::InferencePlaceholder, PrimaryType>;

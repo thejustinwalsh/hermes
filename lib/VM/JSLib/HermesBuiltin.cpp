@@ -8,6 +8,7 @@
 #include "JSLibInternal.h"
 
 #include "hermes/FrontEndDefs/Builtins.h"
+#include "hermes/FrontEndDefs/FloatArrayKinds.h"
 #include "hermes/FrontEndDefs/Typeof.h"
 #include "hermes/Support/Base64vlq.h"
 #include "hermes/VM/Callable.h"
@@ -16,6 +17,7 @@
 #include "hermes/VM/JSArrayBuffer.h"
 #include "hermes/VM/JSLib.h"
 #include "hermes/VM/JSRegExp.h"
+#include "hermes/VM/JSTypedArray.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/PrimitiveBox.h"
 #include "hermes/VM/RuntimeModule-inline.h"
@@ -207,6 +209,77 @@ CallResult<HermesValue> hermesBuiltinCheckedTypeCast(void *, Runtime &runtime) {
   if (LLVM_LIKELY(matchTypeOfIs(value, TypeOfIsTypes(flags))))
     return value;
   return runtime.raiseTypeError("Checked cast failed");
+}
+
+/// Return the native float array if its exact cell kind is allowed by \p mask.
+/// A proxy or object borrowing a typed-array prototype has no matching brand.
+static JSTypedArrayBase *getFloatArray(HermesValue value, unsigned mask) {
+  if ((mask & Float32ArrayKind) && vmisa<Float32Array>(value))
+    return vmcast<Float32Array>(value);
+  if ((mask & Float64ArrayKind) && vmisa<Float64Array>(value))
+    return vmcast<Float64Array>(value);
+  return nullptr;
+}
+
+/// Check the FloatArrayKinds in \p value or the other arms of its union.
+static CallResult<HermesValue> hermesBuiltinCheckedFloatArrayCast(
+    void *,
+    Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  HermesValue value = args.getArg(0);
+  unsigned kinds = args.getArg(1).getNumberAs<unsigned>();
+  uint16_t otherTypes = args.getArg(2).getNumberAs<uint16_t>();
+  if (LLVM_LIKELY(
+          getFloatArray(value, kinds) ||
+          (otherTypes && matchTypeOfIs(value, TypeOfIsTypes(otherTypes)))))
+    return value;
+  return runtime.raiseTypeError("Checked float array cast failed");
+}
+
+/// A Number is an index only if its property's canonical numeric key is in
+/// range on the currently attached view. A numeric -0 indexes element zero.
+static bool getFloatArrayIndex(
+    Runtime &runtime,
+    JSTypedArrayBase *array,
+    HermesValue key,
+    uint32_t &index) {
+  return sh_tryfast_f64_to_u32(key.getNumber(), index) &&
+      index < array->getLength() && array->attached(runtime);
+}
+
+/// Read a numeric index on a typed Float32Array or Float64Array.
+static CallResult<HermesValue> hermesBuiltinFloatArrayLoad(
+    void *,
+    Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  auto *array =
+      getFloatArray(args.getArg(0), args.getArg(1).getNumberAs<unsigned>());
+  HermesValue key = args.getArg(2);
+  if (LLVM_UNLIKELY(!array || !key.isNumber()))
+    return runtime.raiseTypeError("Invalid float array or index");
+
+  uint32_t index;
+  if (!getFloatArrayIndex(runtime, array, key, index))
+    return HermesValue::encodeUndefinedValue();
+  return JSTypedArrayBase::polyReadNoAlloc(array, runtime, index);
+}
+
+/// Write a Number through the normal native element conversion.
+static CallResult<HermesValue> hermesBuiltinFloatArrayStore(
+    void *,
+    Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  auto *array =
+      getFloatArray(args.getArg(0), args.getArg(1).getNumberAs<unsigned>());
+  HermesValue key = args.getArg(2);
+  HermesValue value = args.getArg(3);
+  if (LLVM_UNLIKELY(!array || !key.isNumber() || !value.isNumber()))
+    return runtime.raiseTypeError("Invalid float array, index or value");
+
+  uint32_t index;
+  if (getFloatArrayIndex(runtime, array, key, index))
+    JSTypedArrayBase::polyWriteNoAlloc(array, runtime, index, value);
+  return HermesValue::encodeUndefinedValue();
 }
 
 /// Throw a reference error with the argument as a message.
@@ -1517,6 +1590,21 @@ void createHermesBuiltins(Runtime &runtime) {
       P::checkedTypeCast,
       hermesBuiltinCheckedTypeCast,
       2);
+  defineInternMethod(
+      B::HermesBuiltin_checkedFloatArrayCast,
+      P::checkedFloatArrayCast,
+      hermesBuiltinCheckedFloatArrayCast,
+      3);
+  defineInternMethod(
+      B::HermesBuiltin_floatArrayLoad,
+      P::floatArrayLoad,
+      hermesBuiltinFloatArrayLoad,
+      3);
+  defineInternMethod(
+      B::HermesBuiltin_floatArrayStore,
+      P::floatArrayStore,
+      hermesBuiltinFloatArrayStore,
+      4);
   defineInternMethod(
       B::HermesBuiltin_setFunctionName,
       P::setFunctionName,

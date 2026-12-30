@@ -267,6 +267,11 @@ inline llvh::Optional<Type> FlowTypeLowering::Walk::reach(
       return Type::createSymbol();
     case flow::TypeKind::BigInt:
       return Type::createBigInt();
+    case flow::TypeKind::Float32Array:
+    case flow::TypeKind::Float64Array:
+      // The precise native cell kind is checked by the cast and access
+      // builtins.
+      return Type::createObject();
     case flow::TypeKind::Any:
     case flow::TypeKind::Mixed:
       return Type::createAnyType();
@@ -521,6 +526,11 @@ Type FlowTypeLowering::Walk::finishFunction(
   // FC2: see nextFunctionPart.
   Type ret = ft->callWrapsReturnType() ? Type::createObject() : parts[next++];
   Type thisTy = ft->getThisParam() ? parts[next++] : Type::createNoType();
+  // A native brand is stronger than the IR's Object type. Until the
+  // entry guard executes, the incoming value can be anything from JS.
+  if (ft->getThisParam() &&
+      flow::getFloatArrayKinds(ft->getThisParam()->info, /*requireAll*/ false))
+    thisTy = Type::createAnyType();
   Type restTy = Type::createNoType();
   llvh::SmallVector<FunctionParam, 4> params;
   for (const flow::TypedFunctionType::Param &p : ft->getParams()) {
@@ -529,6 +539,8 @@ Type FlowTypeLowering::Walk::finishFunction(
       restTy = pty;
       continue;
     }
+    if (flow::getFloatArrayKinds(p.type->info, /*requireAll*/ false))
+      pty = Type::createAnyType();
     params.push_back(FunctionParam{pty.getRawId(), p.optional});
   }
   assert(next == parts.size() && "a lowered part of a function is unused");

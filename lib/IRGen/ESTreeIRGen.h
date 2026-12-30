@@ -1519,6 +1519,13 @@ class ESTreeIRGen {
   /// Cast \p value to \p type, and throw a TypeError if it does not fit.
   MaybeRawValue emitCheckedCast(MaybeRawValue value, flow::Type *type);
 
+  /// Check the exact native brands of the float array arms in \p type.
+  /// \p optional permits undefined for an omitted argument.
+  Value *emitCheckedFloatArrayCast(
+      Value *value,
+      flow::Type *type,
+      bool optional = false);
+
   /// Generate an expression and perform a conditional branch depending on
   /// whether it evaluates to true or false (or optionally, nullish).
   /// \param onNullish when not nullptr, the block to branch to if expr

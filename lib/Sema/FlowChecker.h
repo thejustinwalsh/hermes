@@ -457,9 +457,8 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   /// \return false on error.
   bool run(ESTree::ProgramNode *rootNode);
 
-  /// Declare the integer types `i32` and `u32` in the current scope of the
-  /// binding table. Unlike the native types, they are no C types.
-  void declareIntegerTypes(sema::LexicalScope *rootScope);
+  /// Declare builtin integer and native float array types in the outer scope.
+  void declareBuiltinTypes(sema::LexicalScope *rootScope);
 
   /// Executed once at the top scope to define all native types. This is a hack.
   /// Eventually we should have a proper module system.

@@ -34,6 +34,17 @@ Value *ESTreeIRGen::narrowToFlowType(
   if (!flowType)
     return value;
 
+  // The two array brands share IR Object. Check casts on implicit stores
+  // (such as destructuring) before an IR subtype test can erase them.
+  if (srcFlowType &&
+      flow::getFloatArrayKinds(flowType->info, /*requireAll*/ false) &&
+      !flow::FlowRelation(flowContext_)
+           .canAFlowIntoB(srcFlowType, flowType)
+           .canFlowWithoutCast()) {
+    IRBuilder::ScopedLocationChange slc(Builder, debugLoc);
+    return toJS(emitCheckedCast(value, flowType));
+  }
+
   Type targetIRType = flowTypeToIRType(flowType);
   Type valueType = value->getType();
   TypeContext &tc = getTypeContext();
@@ -106,7 +117,24 @@ Value *ESTreeIRGen::narrowForVariableSlowPath(
 }
 
 Value *ESTreeIRGen::enforceExprType(hermes::Value *value, ESTree::Node *expr) {
-  return narrowToFlowType(value, flowContext_.findNodeType(expr), expr);
+  flow::Type *type = flowContext_.findNodeType(expr);
+  if (type && flow::getFloatArrayKinds(type->info, /*requireAll*/ false)) {
+    switch (expr->getKind()) {
+      case ESTree::NodeKind::CallExpression:
+      case ESTree::NodeKind::OptionalCallExpression:
+      case ESTree::NodeKind::NewExpression:
+      case ESTree::NodeKind::MemberExpression:
+      case ESTree::NodeKind::OptionalMemberExpression: {
+        // Foreign calls and properties can produce a value with the wrong
+        // brand even through a typed signature or field.
+        IRBuilder::ScopedLocationChange slc(Builder, expr->getDebugLoc());
+        return emitCheckedFloatArrayCast(value, type);
+      }
+      default:
+        break;
+    }
+  }
+  return narrowToFlowType(value, type, expr);
 }
 
 Value *ESTreeIRGen::enforceDeclType(
@@ -159,7 +187,7 @@ MaybeRawValue ESTreeIRGen::genMaybeRawExpressionSlowPath(
   // Raw integers are only computed where the types say so.
   if (value.isRaw())
     return value;
-  return narrowToFlowType(value.getValue(), type, expr);
+  return enforceExprType(value.getValue(), expr);
 }
 
 MaybeRawValue ESTreeIRGen::_genExpressionImpl(
@@ -1501,6 +1529,28 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
     Value *baseValue,
     Value *propValue,
     Value *thisValue) {
+  flow::Type *baseType = flowContext_.getNodeTypeOrAny(mem->_object);
+  if (unsigned kinds =
+          flow::getFloatArrayKinds(baseType->info, /*requireAll*/ true)) {
+    if (mem->_computed) {
+      auto *load = Builder.createCallBuiltinInst(
+          BuiltinMethod::HermesBuiltin_floatArrayLoad,
+          {baseValue, Builder.getLiteralNumber(kinds), propValue});
+      load->setType(
+          getTypeContext().unionTy(
+              Type::createNumber(), Type::createUndefined()));
+      return {load, nullptr, baseValue};
+    }
+    // Preserve an own or inherited override of the JavaScript length getter.
+    // Objects can change it after the value crossed the typed boundary.
+    auto *checked = emitCheckedFloatArrayCast(baseValue, baseType);
+    auto *length = Builder.createLoadPropertyInst(checked, propValue);
+    return {
+        Builder.createCheckedTypeCastInst(length, Type::createNumber()),
+        nullptr,
+        baseValue};
+  }
+
   // Final methods and static fields/methods are lowered to scope variables.
   // Getters never have their Decl propagated to the call-site, so they
   // won't be caught here — they are handled below.
@@ -2039,6 +2089,16 @@ void ESTreeIRGen::emitMemberStore(
   // checked cast that Flow requires for it (srcFlowType).
   Value *storedValue = narrowToFlowType(
       toJS(value), flowContext_.findNodeType(mem), mem, srcFlowType);
+
+  if (unsigned kinds = flow::getFloatArrayKinds(
+          flowContext_.getNodeTypeOrAny(mem->_object)->info,
+          /*requireAll*/ true)) {
+    assert(mem->_computed && "only float array indices can be assigned");
+    Builder.createCallBuiltinInst(
+        BuiltinMethod::HermesBuiltin_floatArrayStore,
+        {baseValue, Builder.getLiteralNumber(kinds), propValue, storedValue});
+    return;
+  }
 
   // Static setter case: the Decl is not propagated to the callsite, so
   // look up the setter on the static type and emit the call. The receiver is

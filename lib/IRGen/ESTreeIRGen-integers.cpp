@@ -7,6 +7,8 @@
 
 #include "ESTreeIRGen.h"
 
+#include "hermes/IR/IRUtils.h"
+
 #include <limits>
 #include <utility>
 
@@ -196,9 +198,54 @@ Value *ESTreeIRGen::toCheckedRaw(MaybeRawValue value, flow::TypeKind kind) {
   return toRaw(castToInteger(value, target, kind));
 }
 
+Value *ESTreeIRGen::emitCheckedFloatArrayCast(
+    Value *value,
+    flow::Type *type,
+    bool optional) {
+  unsigned kinds = flow::getFloatArrayKinds(type->info, /*requireAll*/ false);
+  assert(kinds && "float array cast requires a float array arm");
+  auto &tc = getTypeContext();
+  Type otherTypes = optional ? Type::createUndefined() : Type::createNoType();
+  if (auto *unionType = llvh::dyn_cast<flow::UnionType>(type->info)) {
+    for (flow::Type *arm : unionType->getTypes()) {
+      switch (arm->info->getKind()) {
+        case flow::TypeKind::Float32Array:
+        case flow::TypeKind::Float64Array:
+          break;
+        case flow::TypeKind::Void:
+        case flow::TypeKind::Null:
+        case flow::TypeKind::Boolean:
+        case flow::TypeKind::String:
+        case flow::TypeKind::Number:
+        case flow::TypeKind::BigInt:
+        case flow::TypeKind::Symbol:
+          otherTypes = tc.unionTy(otherTypes, flowTypeToIRType(arm));
+          break;
+        default:
+          // The fallback checks typeof categories, so it cannot enforce
+          // another object's shape, literal values, or integer ranges.
+          Mod->getContext().getSourceErrorManager().error(
+              Builder.getLocation(),
+              "ft: unsupported arm in checked float array union");
+          break;
+      }
+    }
+  }
+  auto *checked = Builder.createCallBuiltinInst(
+      BuiltinMethod::HermesBuiltin_checkedFloatArrayCast,
+      {value,
+       Builder.getLiteralNumber(kinds),
+       Builder.getLiteralNumber(
+           irTypeToTypeOfIsTypes(tc, otherTypes).getRaw())});
+  checked->setType(tc.unionTy(Type::createObject(), otherTypes));
+  return checked;
+}
+
 MaybeRawValue ESTreeIRGen::emitCheckedCast(
     MaybeRawValue value,
     flow::Type *type) {
+  if (flow::getFloatArrayKinds(type->info, /*requireAll*/ false))
+    return emitCheckedFloatArrayCast(toJS(value), type);
   Type target = flowTypeToIRType(type);
   if (OptValue<flow::TypeKind> kind = integerKindOf(type))
     return castToInteger(value, target, *kind);
@@ -210,6 +257,8 @@ MaybeRawValue ESTreeIRGen::genCheckedCast(
     ESTree::Node *argument,
     Identifier nameHint) {
   flow::Type *type = flowContext_.getNodeTypeOrAny(node);
+  if (flow::getFloatArrayKinds(type->info, /*requireAll*/ false))
+    return emitCheckedCast(genMaybeRawExpression(argument, nameHint), type);
   OptValue<flow::TypeKind> kind = integerKindOf(type);
   if (!kind) {
     return Builder.createCheckedTypeCastInst(

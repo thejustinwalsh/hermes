@@ -10,37 +10,12 @@
 #include "hermes/FrontEndDefs/Builtins.h"
 #include "hermes/FrontEndDefs/Typeof.h"
 #include "hermes/IR/IR.h"
+#include "hermes/IR/IRUtils.h"
 #include "hermes/IR/Instrs.h"
 
 namespace hermes {
 
 namespace hbc {
-
-/// Convert an IR Type to a TypeOfIsTypes bitmask for runtime type checking.
-static TypeOfIsTypes irTypeToTypeOfIsTypes(TypeContext &tc, Type type) {
-  TypeOfIsTypes result;
-  // Uninit maps to undefined at runtime.
-  if (tc.canBeUndefined(type) || tc.canBeUninit(type))
-    result = result.withUndefined(true);
-  if (tc.canBeNull(type))
-    result = result.withNull(true);
-  if (tc.canBeBoolean(type))
-    result = result.withBoolean(true);
-  if (tc.canBeString(type))
-    result = result.withString(true);
-  if (tc.canBeNumber(type))
-    result = result.withNumber(true);
-  if (tc.canBeBigInt(type))
-    result = result.withBigint(true);
-  if (tc.canBeSymbol(type))
-    result = result.withSymbol(true);
-  // IR Object encompasses both objects and callables.
-  if (tc.canBeObject(type)) {
-    result = result.withObject(true);
-    result = result.withFunction(true);
-  }
-  return result;
-}
 
 class DoLower {
   Function *const F_;

@@ -135,6 +135,22 @@ The typed language implements Array as a generic: `Array<T>` or `T[]` both work,
 
 These soundly typed arrays are incompatible with untyped JS arrays and are more restrictive. They do not allow holes or empty spaces: every element of an array `a` in the range `[0, a.length)` _must_ be of type `T`. Indexed access to arrays is bounds-checked and throws on out-of-bounds access.
 
+### Floating-point typed arrays
+
+`Float32Array` and `Float64Array` describe JavaScript views with the
+corresponding native array brand. The typed language checks the brand at
+casts, function entry, and indexed access. Ordinary JavaScript arrays and
+`Array<number>` are different types.
+
+A numeric subscript reads `number | void`. A detached view or an invalid
+index yields `undefined`, and a numeric write to an invalid index leaves
+the view unchanged. Float32 stores round to single precision. The typed
+`length` property is readonly and reads the ordinary JavaScript property,
+checking that its value is a number. Other properties and methods remain
+available through an untyped reference. Optional chaining follows the
+existing untyped optional-member path. A checked union may combine the
+two float array types with nullish values or full primitive types.
+
 ### Tuple
 
 Tuples are shown with brackets: `[A, B, C]`.

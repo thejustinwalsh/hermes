@@ -18,6 +18,9 @@ class BasicBlock;
 class Function;
 class IRBuilder;
 
+/// Convert an IR type to its JavaScript typeof categories for runtime checks.
+TypeOfIsTypes irTypeToTypeOfIsTypes(TypeContext &tc, Type type);
+
 /// Delete all unreachable basic blocks from \p F.
 /// \return true if anything was deleted, false otherwise.
 bool deleteUnreachableBasicBlocks(Function *F);

@@ -169,6 +169,31 @@ TypeKind widenLiteralKind(TypeKind kind) {
   }
 }
 
+unsigned getFloatArrayKind(TypeKind kind) {
+  switch (kind) {
+    case TypeKind::Float32Array:
+      return Float32ArrayKind;
+    case TypeKind::Float64Array:
+      return Float64ArrayKind;
+    default:
+      return 0;
+  }
+}
+
+unsigned getFloatArrayKinds(const TypeInfo *type, bool requireAll) {
+  if (auto *unionType = llvh::dyn_cast<UnionType>(type)) {
+    unsigned result = 0;
+    for (const Type *arm : unionType->getTypes()) {
+      unsigned kind = getFloatArrayKind(arm->info->getKind());
+      if (requireAll && !kind)
+        return 0;
+      result |= kind;
+    }
+    return result;
+  }
+  return getFloatArrayKind(type->getKind());
+}
+
 bool integerKindContains(TypeKind kind, double value) {
   assert(isIntegerKind(kind) && "not an integer type");
   // The comparisons are false for NaN.
@@ -207,6 +232,10 @@ llvh::StringRef TypeInfo::getKindName() const {
       return "symbol";
     case TypeKind::BigInt:
       return "bigint";
+    case TypeKind::Float32Array:
+      return "Float32Array";
+    case TypeKind::Float64Array:
+      return "Float64Array";
     case TypeKind::Any:
       return "any";
     case TypeKind::Empty:

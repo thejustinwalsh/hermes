@@ -1046,6 +1046,8 @@ Value *ESTreeIRGen::getDefaultInitValue(flow::Type *type) {
     case flow::TypeKind::UntypedFunction:
     case flow::TypeKind::Class:
     case flow::TypeKind::ClassConstructor:
+    case flow::TypeKind::Float32Array:
+    case flow::TypeKind::Float64Array:
     case flow::TypeKind::Tuple:
     case flow::TypeKind::ExactObject:
       return Builder.getLiteralPositiveZero();

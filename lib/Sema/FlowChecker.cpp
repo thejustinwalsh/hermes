@@ -205,9 +205,9 @@ bool FlowChecker::run(ESTree::ProgramNode *rootNode) {
   FunctionContext globalFunc(
       *this, rootNode, nullptr, flowContext_.getAny(), flowContext_.getVoid());
   // The scope around that of the program, so that the program can declare its
-  // own types with the names of the integer types.
-  ScopeRAII integerTypeScope(*this);
-  declareIntegerTypes(rootNode->getScope());
+  // own types with the names of builtin types.
+  ScopeRAII builtinTypeScope(*this);
+  declareBuiltinTypes(rootNode->getScope());
   ScopeRAII scope(*this);
   declareNativeTypes(rootNode->getScope());
   if (!resolveScopeTypesAndAnnotate(rootNode, rootNode->getScope()))
@@ -217,7 +217,7 @@ bool FlowChecker::run(ESTree::ProgramNode *rootNode) {
   return sm_.getErrorCount() == 0;
 }
 
-void FlowChecker::declareIntegerTypes(sema::LexicalScope *rootScope) {
+void FlowChecker::declareBuiltinTypes(sema::LexicalScope *rootScope) {
   auto declare = [this, rootScope](llvh::StringRef name, Type *type) {
     bindingTable_.try_emplace(
         astContext_.getIdentifier(name).getUnderlyingPointer(),
@@ -225,6 +225,8 @@ void FlowChecker::declareIntegerTypes(sema::LexicalScope *rootScope) {
   };
   declare("i32", flowContext_.getInt32());
   declare("u32", flowContext_.getUInt32());
+  declare("Float32Array", flowContext_.getFloat32Array());
+  declare("Float64Array", flowContext_.getFloat64Array());
 }
 
 void FlowChecker::declareNativeTypes(sema::LexicalScope *rootScope) {

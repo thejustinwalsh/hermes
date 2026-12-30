@@ -837,7 +837,16 @@ void ESTreeIRGen::emitFunctionPrologue(
   JSDynamicParam *thisParam = Builder.createJSThisParam(newFunc);
   TypeContext &tc = getTypeContext();
   llvh::Optional<Type> sig = tc.getFunctionCodeSignature(newFunc->getType());
-  if (sig && !tc.isNoType(tc.getFunctionThis(*sig))) {
+  auto *flowFuncType = funcNode
+      ? llvh::dyn_cast<flow::TypedFunctionType>(
+            flowContext_.getNodeTypeOrAny(funcNode)->info)
+      : nullptr;
+  flow::Type *thisType = flowFuncType ? flowFuncType->getThisParam() : nullptr;
+  bool checkThis = thisType &&
+      flow::getFloatArrayKinds(thisType->info, /*requireAll*/ false);
+  if (checkThis) {
+    assert(newFunc->isStrictMode() && "typed this requires strict mode");
+  } else if (sig && !tc.isNoType(tc.getFunctionThis(*sig))) {
     thisParam->setType(tc.getFunctionThis(*sig));
   } else if (
       llvh::Optional<Type> classThis = typedClassMethodThisType(funcNode)) {
@@ -849,6 +858,9 @@ void ESTreeIRGen::emitFunctionPrologue(
   // it to an object.
   {
     Instruction *thisVal = Builder.createLoadParamInst(thisParam);
+    if (checkThis)
+      thisVal =
+          llvh::cast<Instruction>(emitCheckedFloatArrayCast(thisVal, thisType));
     assert(
         curFunction()->jsParams.empty() &&
         "jsParams must be empty in new function");
@@ -1196,21 +1208,31 @@ void ESTreeIRGen::emitParameters(ESTree::FunctionLikeNode *funcNode) {
       break;
     }
     auto *jsParam = Builder.createJSDynamicParam(newFunc, formalParamName);
-    if (flow::TypedFunctionType *ftype =
-            llvh::dyn_cast<flow::TypedFunctionType>(
-                flowContext_.getNodeTypeOrAny(funcNode)->info);
+    const flow::TypedFunctionType::Param *typedParam = nullptr;
+    bool checkFloatArray = false;
+    if (auto *ftype = llvh::dyn_cast<flow::TypedFunctionType>(
+            flowContext_.getNodeTypeOrAny(funcNode)->info);
         ftype && paramIndex < ftype->getParams().size()) {
-      Type irType = flowTypeToIRType(ftype->getParams()[paramIndex].type);
-      // Optional parameters can receive undefined when omitted.
-      if (ftype->getParams()[paramIndex].optional)
-        irType = getTypeContext().unionTy(irType, Type::createUndefined());
-      jsParam->setType(irType);
+      typedParam = &ftype->getParams()[paramIndex];
+      checkFloatArray = flow::getFloatArrayKinds(
+          typedParam->type->info, /*requireAll*/ false);
+      if (!checkFloatArray) {
+        Type irType = flowTypeToIRType(typedParam->type);
+        if (typedParam->optional)
+          irType = getTypeContext().unionTy(irType, Type::createUndefined());
+        jsParam->setType(irType);
+      }
     }
     Instruction *formalParam = Builder.createLoadParamInst(jsParam);
     curFunction()->jsParams.push_back(formalParam);
-    createLRef(param, true)
-        .emitStore(
-            emitOptionalInitialization(formalParam, init, formalParamName));
+    Value *value =
+        emitOptionalInitialization(formalParam, init, formalParamName);
+    // An untyped caller can bypass the static signature. Leave the incoming
+    // parameter unrefined and check its brand after default initialization.
+    if (checkFloatArray)
+      value = emitCheckedFloatArrayCast(
+          value, typedParam->type, typedParam->optional && !init);
+    createLRef(param, true).emitStore(value);
   }
 }
 
