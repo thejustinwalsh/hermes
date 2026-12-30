@@ -1586,6 +1586,23 @@ SHERMES_EXPORT SHLegacyValue _sh_new_fastarray_with_proto(
     SHLegacyValue *prototype,
     uint32_t capacity);
 
+/// Access numeric indices on a native Float32Array or Float64Array.
+/// The operations check the receiver's brand, the numeric index and the
+/// current buffer attachment. A store returns undefined.
+/// @{
+SHERMES_EXPORT SHLegacyValue _sh_float_array_load(
+    SHRuntime *shr,
+    SHLegacyValue receiver,
+    unsigned kinds,
+    SHLegacyValue key);
+SHERMES_EXPORT SHLegacyValue _sh_float_array_store(
+    SHRuntime *shr,
+    SHLegacyValue receiver,
+    unsigned kinds,
+    SHLegacyValue key,
+    SHLegacyValue value);
+/// @}
+
 /// Typed Object.keys/values/entries. \return a new fast array with the given
 /// \p prototype containing the enumerable own string-keyed property names of
 /// \p obj, their values, or [key, value] tuple objects.

@@ -2278,6 +2278,28 @@ class InstrGen {
       os_ << ");\n";
       return;
     }
+    if (inst.getBuiltinIndex() == BuiltinMethod::HermesBuiltin_floatArrayLoad ||
+        inst.getBuiltinIndex() ==
+            BuiltinMethod::HermesBuiltin_floatArrayStore) {
+      const bool store = inst.getBuiltinIndex() ==
+          BuiltinMethod::HermesBuiltin_floatArrayStore;
+      assert(inst.getNumArguments() == (store ? 5 : 4));
+      os_.indent(2);
+      generateRegister(inst);
+      os_ << " = " << (store ? "_sh_float_array_store" : "_sh_float_array_load")
+          << "(shr, ";
+      generateAsLegacyValue(*inst.getArgument(1));
+      os_ << ", (uint32_t)_sh_ljs_get_double(";
+      generateAsLegacyValue(*inst.getArgument(2));
+      os_ << "), ";
+      generateAsLegacyValue(*inst.getArgument(3));
+      if (store) {
+        os_ << ", ";
+        generateAsLegacyValue(*inst.getArgument(4));
+      }
+      os_ << ");\n";
+      return;
+    }
     if (inst.getBuiltinIndex() == BuiltinMethod::Math_sqrt) {
       if (inst.getNumArguments() == 2 &&
           inst.getArgument(1)->getType().isNumberType()) {

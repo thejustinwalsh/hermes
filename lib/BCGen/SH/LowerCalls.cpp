@@ -30,6 +30,14 @@ static bool lowerCalls(Function *F, SHRegisterAllocator &RA) {
       // This also matches constructors.
       if (!call)
         continue;
+      // Native float-array helpers take C arguments without a builtin frame.
+      if (auto *builtin = llvh::dyn_cast<CallBuiltinInst>(call)) {
+        if (builtin->getBuiltinIndex() ==
+                BuiltinMethod::HermesBuiltin_floatArrayLoad ||
+            builtin->getBuiltinIndex() ==
+                BuiltinMethod::HermesBuiltin_floatArrayStore)
+          continue;
+      }
       builder.setInsertionPoint(call);
       changed = true;
 

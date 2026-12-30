@@ -22,6 +22,7 @@
 #include "hermes/VM/PrimitiveBox.h"
 #include "hermes/VM/RuntimeModule-inline.h"
 #include "hermes/VM/StackFrame-inline.h"
+#include "hermes/VM/StaticHUtils.h"
 #include "hermes/VM/StringBuilder.h"
 #include "hermes/VM/StringView.h"
 
@@ -248,38 +249,105 @@ static bool getFloatArrayIndex(
 }
 
 /// Read a numeric index on a typed Float32Array or Float64Array.
-static CallResult<HermesValue> hermesBuiltinFloatArrayLoad(
-    void *,
-    Runtime &runtime) {
-  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  auto *array =
-      getFloatArray(args.getArg(0), args.getArg(1).getNumberAs<unsigned>());
-  HermesValue key = args.getArg(2);
+static CallResult<HermesValue> readFloatArray(
+    Runtime &runtime,
+    HermesValue receiver,
+    unsigned kinds,
+    HermesValue key) {
+  auto *array = getFloatArray(receiver, kinds);
   if (LLVM_UNLIKELY(!array || !key.isNumber()))
     return runtime.raiseTypeError("Invalid float array or index");
 
   uint32_t index;
   if (!getFloatArrayIndex(runtime, array, key, index))
     return HermesValue::encodeUndefinedValue();
-  return JSTypedArrayBase::polyReadNoAlloc(array, runtime, index);
+  const double value = array->getKind() == CellKind::Float32ArrayKind
+      ? vmcast<Float32Array>(array)->monoAt(runtime, index)
+      : vmcast<Float64Array>(array)->monoAt(runtime, index);
+  return HermesValue::encodeUntrustedNumberValue(value);
 }
 
 /// Write a Number through the normal native element conversion.
-static CallResult<HermesValue> hermesBuiltinFloatArrayStore(
-    void *,
-    Runtime &runtime) {
-  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  auto *array =
-      getFloatArray(args.getArg(0), args.getArg(1).getNumberAs<unsigned>());
-  HermesValue key = args.getArg(2);
-  HermesValue value = args.getArg(3);
+static CallResult<HermesValue> writeFloatArray(
+    Runtime &runtime,
+    HermesValue receiver,
+    unsigned kinds,
+    HermesValue key,
+    HermesValue value) {
+  auto *array = getFloatArray(receiver, kinds);
   if (LLVM_UNLIKELY(!array || !key.isNumber() || !value.isNumber()))
     return runtime.raiseTypeError("Invalid float array, index or value");
 
   uint32_t index;
-  if (getFloatArrayIndex(runtime, array, key, index))
-    JSTypedArrayBase::polyWriteNoAlloc(array, runtime, index, value);
+  if (getFloatArrayIndex(runtime, array, key, index)) {
+    if (array->getKind() == CellKind::Float32ArrayKind) {
+      vmcast<Float32Array>(array)->monoAt(runtime, index) =
+          Float32Array::toDestType(value);
+    } else {
+      vmcast<Float64Array>(array)->monoAt(runtime, index) =
+          Float64Array::toDestType(value);
+    }
+  }
   return HermesValue::encodeUndefinedValue();
+}
+
+/// Invoke the shared read implementation from the bytecode builtin.
+static CallResult<HermesValue> hermesBuiltinFloatArrayLoad(
+    void *,
+    Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  return readFloatArray(
+      runtime,
+      args.getArg(0),
+      args.getArg(1).getNumberAs<unsigned>(),
+      args.getArg(2));
+}
+
+/// Invoke the shared write implementation from the bytecode builtin.
+static CallResult<HermesValue> hermesBuiltinFloatArrayStore(
+    void *,
+    Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  return writeFloatArray(
+      runtime,
+      args.getArg(0),
+      args.getArg(1).getNumberAs<unsigned>(),
+      args.getArg(2),
+      args.getArg(3));
+}
+
+/// Read a numeric index without creating a native builtin call frame.
+extern "C" SHERMES_EXPORT SHLegacyValue _sh_float_array_load(
+    SHRuntime *shr,
+    SHLegacyValue receiver,
+    unsigned kinds,
+    SHLegacyValue key) {
+  auto result = readFloatArray(
+      getRuntime(shr),
+      HermesValue::fromRaw(receiver.raw),
+      kinds,
+      HermesValue::fromRaw(key.raw));
+  if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
+    _sh_throw_current(shr);
+  return *result;
+}
+
+/// Write a numeric index without creating a native builtin call frame.
+extern "C" SHERMES_EXPORT SHLegacyValue _sh_float_array_store(
+    SHRuntime *shr,
+    SHLegacyValue receiver,
+    unsigned kinds,
+    SHLegacyValue key,
+    SHLegacyValue value) {
+  auto result = writeFloatArray(
+      getRuntime(shr),
+      HermesValue::fromRaw(receiver.raw),
+      kinds,
+      HermesValue::fromRaw(key.raw),
+      HermesValue::fromRaw(value.raw));
+  if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
+    _sh_throw_current(shr);
+  return *result;
 }
 
 /// Throw a reference error with the argument as a message.
