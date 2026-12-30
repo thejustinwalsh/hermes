@@ -36,6 +36,8 @@
 #include "llvh/ADT/BitVector.h"
 #include "llvh/ADT/SetVector.h"
 
+#include <iterator>
+
 using namespace hermes;
 
 namespace {
@@ -3118,6 +3120,60 @@ void lowerAllocatedFunctionIR(
   PM.run(F);
 }
 
+/// For a strict function that just returns this or this.name, skip publishing
+/// the frame only if the result is available without executing JS or allocating.
+/// Dispatch and argument evaluation have already happened at the call site.
+/// Keep the ordinary entry path for construction, overflow and cache misses.
+void generateLeafReturn(
+    Function &F,
+    sh::LineDirectiveEmitter &OS,
+    unsigned stackSize,
+    uint32_t nextReadCacheIdx) {
+  if (!F.isStrictMode() || !llvh::isa<NormalFunction>(&F) ||
+      (F.getDefinitionKind() != Function::DefinitionKind::ES6Method &&
+       F.getDefinitionKind() != Function::DefinitionKind::ES5Function) ||
+      F.isGlobalScope() || F.size() != 1)
+    return;
+
+  auto &block = F.front();
+  auto *param = llvh::dyn_cast<LoadParamInst>(&block.front());
+  auto *ret = llvh::dyn_cast<ReturnInst>(&block.back());
+  if (!param || param->getParam()->getIndexInParamList() != 0 || !ret)
+    return;
+
+  const bool identity = block.size() == 2 && ret->getValue() == param;
+  if (!identity) {
+    auto *load = llvh::dyn_cast<LoadPropertyInst>(ret->getValue());
+    if (block.size() != 3 || !load || load != &*std::next(block.begin()) ||
+        load->getObject() != param ||
+        !llvh::isa<LiteralString>(load->getProperty()))
+      return;
+  }
+
+  // A compiled unit may also be linked against a debugger-enabled VM.
+  OS << "#ifndef HERMES_ENABLE_DEBUGGER\n"
+     << "  if (SH_LIKELY(_sh_ljs_is_undefined(shr->stackPointer["
+     << hbc::StackFrameLayout::NewTarget
+     << "]) && _sh_check_available_stack(shr, " << stackSize << "))) {\n"
+     << "    SHLegacyValue receiver = shr->stackPointer["
+     << hbc::StackFrameLayout::ThisArg << "];\n";
+  if (identity) {
+    OS << "    return receiver;\n";
+  } else {
+    // The single LoadPropertyInst below allocates this cache entry. Match
+    // _sh_ljs_get_by_id_rjs_inline's own-data hit, never a prototype lookup.
+    OS << "    if (_sh_ljs_is_object(receiver)) {\n"
+       << "      const SHReadPropertyCacheEntry *ic = "
+          "get_read_prop_cache(shr->units[unit_index]) + "
+       << nextReadCacheIdx << ";\n"
+       << "      if (ic->clazz == "
+          "((SHJSObject *)_sh_ljs_get_pointer(receiver))->clazz)\n"
+       << "        return _sh_prload_inline(shr, receiver, ic->_slot16);\n"
+       << "    }\n";
+  }
+  OS << "  }\n#endif\n";
+}
+
 /// Converts Function \p F into valid C code and outputs it through \p OS.
 void generateFunction(
     Function &F,
@@ -3250,6 +3306,15 @@ void generateFunction(
         << (options.smallC
                 ? "  _sh_check_native_stack_overflow(shr);\n"
                 : "  _sh_check_native_stack_overflow_inline(shr, &locals);\n");
+  }
+
+  if (options.optimizationEnabled && !options.smallC &&
+      F.getContext().getDebugInfoSetting() == DebugInfoSetting::NONE) {
+    generateLeafReturn(
+        F,
+        OS,
+        RA.getMaxArgumentRegisters() + hbc::StackFrameLayout::FirstLocal,
+        nextReadCacheIdx);
   }
 
   // Emit instructions for native stack traces if the debug info level is set to
